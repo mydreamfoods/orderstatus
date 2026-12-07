@@ -38,8 +38,8 @@
   .seg{display:flex;gap:6px;flex-wrap:wrap}
   .wrap{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:auto;max-height:70vh}
   table{width:100%;border-collapse:collapse;font-size:14px}
-  #fg-head th::after{content:attr(data-arrow);color:var(--acc)}
-  #fg-head th:hover{color:var(--fg)}
+  #fg-head th::after,#mf-head th::after{content:attr(data-arrow);color:var(--acc)}
+  #fg-head th:hover,#mf-head th:hover{color:var(--fg)}
   th{position:sticky;top:0;background:var(--head);text-align:left;font-size:12px;color:var(--mut);font-weight:600;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap;cursor:pointer}
   td{padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top}
   .r{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -71,7 +71,7 @@
     header h1{font-size:16px;margin:0}
     .meta{margin-left:auto;font-size:11px}
     .meta .btn{padding:6px 10px}
-    .tabs{order:3;width:100%;display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
+    .tabs{order:3;width:100%;display:grid;grid-template-columns:repeat(2,1fr);gap:4px}
     .tabs button{padding:9px 4px;font-size:13px;border-radius:8px;text-align:center}
     main{padding:10px}
     .tiles{grid-template-columns:repeat(2,1fr);gap:8px}
@@ -122,6 +122,7 @@
   <div class="tabs">
     <button data-v="rm">Raw Material</button>
     <button data-v="fg" class="on">FG Stock</button>
+    <button data-v="mf">FG Stock Mayank Foods</button>
     <button data-v="po">Pending Orders</button>
   </div>
   <div class="meta"><select class="theme" id="theme" aria-label="Theme">
@@ -165,6 +166,25 @@
     <div class="wrap"><table>
       <thead id="fg-head"><tr><th data-k="product">Finished good</th><th class="r" data-k="qty">FG Stock</th><th data-k="unit">Unit</th><th class="r" data-k="pend">Pending orders qty</th><th class="r" data-k="gap">Gap</th></tr></thead>
       <tbody id="fg-body"></tbody>
+    </table></div>
+  </section>
+
+  <!-- FG STOCK MAYANK FOODS -->
+  <section class="view" id="v-mf">
+    <p class="note" id="mf-src">Latest Opening Stock entry by Narayan Bhaiya (Production Planning sheet)</p>
+    <div class="tiles">
+      <div class="tile"><div class="l">Stock date</div><div class="n" id="mf-date">—</div></div>
+      <div class="tile"><div class="l">FG items</div><div class="n" id="mf-items">—</div></div>
+      <div class="tile"><div class="l">Total FG stock</div><div class="n" id="mf-qty">—</div></div>
+      <div class="tile bad"><div class="l">Short vs pending orders</div><div class="n" id="mf-short">—</div></div>
+    </div>
+    <div class="bar">
+      <input type="search" id="mf-q" placeholder="Search product">
+      <div class="seg" id="mf-seg"><button data-f="all" class="on">All</button><button data-f="short">Short</button><button data-f="pend">Has orders</button></div>
+    </div>
+    <div class="wrap"><table>
+      <thead id="mf-head"><tr><th data-k="product">Finished good</th><th data-k="segment">Segment</th><th class="r" data-k="qty">FG Stock</th><th class="r" data-k="pend">Pending orders qty</th><th class="r" data-k="gap">Gap</th></tr></thead>
+      <tbody id="mf-body"></tbody>
     </table></div>
   </section>
 
@@ -218,7 +238,7 @@
 const API_URL = 'https://script.google.com/macros/s/AKfycbxfcWADNwzwojx4Hyg8Ww86Difl7zmwB6tBY0sRMZRJeiyJQ9PRd2T0MKPGxW6XulPohQ/exec';
 const AUTO_REFRESH_MIN = 2;
 let D = null;
-const S = {fgSort:{k:'gap', dir:1}, view:'fg', rmF:'all', rmQ:'', fgF:'all', fgQ:'', party:'', prod:'', co:'', stage:''};
+const S = {mfSort:{k:'gap', dir:1}, mfF:'all', mfQ:'', fgSort:{k:'gap', dir:1}, view:'fg', rmF:'all', rmQ:'', fgF:'all', fgQ:'', party:'', prod:'', co:'', stage:''};
 const $ = id => document.getElementById(id);
 const fmt = n => n == null ? '' : Number(n).toLocaleString('en-IN');
 const el = (tag, txt, cls) => { const e = document.createElement(tag); if (txt != null) e.textContent = txt; if (cls) e.className = cls; return e; };
@@ -257,7 +277,7 @@ function load(force) {
 function render() {
   if (!D) return;
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === 'v-' + S.view));
-  renderRM(); renderFG(); renderPO();
+  renderRM(); renderFG(); renderMF(); renderPO();
 }
 
 /* Give each cell its column name so phones can show tables as cards */
@@ -340,6 +360,58 @@ function renderFG() {
     tr.appendChild(el('td', r.unit));
     tr.appendChild(el('td', p == null ? '' : fmt(p), 'r'));
     const td5 = el('td', null, 'r'); td5.appendChild(gapCell); tr.appendChild(td5);
+    return tr;
+  }));
+}
+
+/* ---------- FG Stock Mayank Foods ---------- */
+function renderMF() {
+  const M = D.mf || {date: '', rows: []};
+  const pend = pendingByProduct();
+  // stock rows + Mayank Foods pending products that are not in the stock entry (stock 0)
+  const seen = new Set(M.rows.map(r => norm(r.product)));
+  const extra = new Map();
+  D.orders.filter(l => /mayank/i.test(l.company) && !seen.has(norm(l.product)))
+    .forEach(l => { if (!extra.has(norm(l.product))) extra.set(norm(l.product), {product: l.product, segment: l.segment, qty: 0, missing: true}); });
+  const all = M.rows.map(r => ({...r})).concat([...extra.values()]).map(r => {
+    const p = pend.get(norm(r.product));
+    return {r, p: p == null ? null : p, gap: p == null ? null : (r.qty || 0) - p};
+  });
+  $('mf-date').textContent = M.date || '—';
+  $('mf-src').textContent = 'Latest Opening Stock entry by Narayan Bhaiya (Production Planning sheet)' + (M.entered ? ' · entered ' + M.entered : '');
+  $('mf-items').textContent = M.rows.length;
+  $('mf-qty').textContent = fmt(M.rows.reduce((s, r) => s + (r.qty || 0), 0));
+  $('mf-short').textContent = all.filter(x => x.gap != null && x.gap < 0).length;
+  const q = S.mfQ.toLowerCase(), {k, dir} = S.mfSort;
+  const list = all.filter(x => (!q || x.r.product.toLowerCase().includes(q)) &&
+      (S.mfF === 'all' || (S.mfF === 'short' ? x.gap != null && x.gap < 0 : x.p != null)))
+    .sort((a, b) => {
+      const va = k === 'pend' ? a.p : k === 'gap' ? a.gap : a.r[k];
+      const vb = k === 'pend' ? b.p : k === 'gap' ? b.gap : b.r[k];
+      if (va == null && vb == null) return a.r.product.localeCompare(b.r.product);
+      if (va == null) return 1;
+      if (vb == null) return -1;
+      const c = typeof va === 'number' && typeof vb === 'number' ? va - vb : String(va).localeCompare(String(vb));
+      return c * dir || a.r.product.localeCompare(b.r.product);
+    });
+  document.querySelectorAll('#mf-head th').forEach(th => {
+    th.dataset.arrow = th.dataset.k === k ? (dir > 0 ? ' ▲' : ' ▼') : '';
+    th.setAttribute('aria-sort', th.dataset.k === k ? (dir > 0 ? 'ascending' : 'descending') : 'none');
+  });
+  const tb = $('mf-body');
+  if (!M.rows.length && !extra.size) return empty(tb, 5, 'No Opening Stock entry found for Narayan Bhaiya.');
+  if (!list.length) return empty(tb, 5, 'No products match.');
+  tb.replaceChildren(...list.map(({r, p, gap}) => {
+    const tr = el('tr', null, (r.qty || 0) <= 0 ? 'zero' : '');
+    const name = el('span'); name.appendChild(el('span', r.product));
+    if (r.missing) { name.append(' '); name.appendChild(pill('Not in stock entry', 'warn')); }
+    else if ((r.qty || 0) <= 0) { name.append(' '); name.appendChild(pill('At zero', 'bad')); }
+    const td1 = el('td', null, 'w wp'); td1.appendChild(name); tr.appendChild(td1);
+    tr.appendChild(el('td', r.segment));
+    tr.appendChild(el('td', fmt(r.qty), 'r'));
+    tr.appendChild(el('td', p == null ? '' : fmt(p), 'r'));
+    const g = el('span', gap == null ? '' : fmt(gap)); if (gap != null && gap < 0) g.className = 'err';
+    const td5 = el('td', null, 'r'); td5.appendChild(g); tr.appendChild(td5);
     return tr;
   }));
 }
@@ -438,6 +510,13 @@ document.querySelectorAll('#fg-head th').forEach(th => th.onclick = () => {
   S.fgSort = S.fgSort.k === k ? {k, dir: -S.fgSort.dir} : {k, dir: (k === 'product' || k === 'unit') ? 1 : (k === 'gap' ? 1 : -1)};
   renderFG();
 });
+document.querySelectorAll('#mf-head th').forEach(th => th.onclick = () => {
+  const k = th.dataset.k;
+  S.mfSort = S.mfSort.k === k ? {k, dir: -S.mfSort.dir} : {k, dir: (k === 'product' || k === 'segment' || k === 'gap') ? 1 : -1};
+  renderMF();
+});
+seg('mf-seg', 'mfF', renderMF);
+$('mf-q').oninput = e => { S.mfQ = e.target.value; renderMF(); };
 $('fg-q').oninput = e => { S.fgQ = e.target.value; renderFG(); };
 $('f-clear').onclick = () => { S.party = S.prod = S.co = S.stage = ''; renderPO(); };
 $('reload').onclick = () => load(true);
